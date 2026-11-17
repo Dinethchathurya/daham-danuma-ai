@@ -1,0 +1,30 @@
+services:
+  web:
+    build: .
+    ports:
+      - "127.0.0.1:${DAHAM_PORT:-3000}:3000"
+    environment:
+      NEXT_PUBLIC_DAHAM_MODE: ${NEXT_PUBLIC_DAHAM_MODE:-demo}
+      DAHAM_API_ORIGIN: ${DAHAM_API_ORIGIN:-}
+    develop:
+      watch:
+        - action: sync
+          path: .
+          target: /app
+          ignore:
+            - .git/
+            - .env
+            - .next/
+            - node_modules/
+            - next-env.d.ts
+            - tsconfig.tsbuildinfo
+            - package.json
+            - package-lock.json
+            - Dockerfile
+            - compose.yaml
+        - action: rebuild
+          path: package.json
+        - action: rebuild
+          path: package-lock.json
+        - action: rebuild
+          path: Dockerfile
