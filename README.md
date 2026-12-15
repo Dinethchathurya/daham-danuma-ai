@@ -33,8 +33,24 @@ published container port accordingly. The existing `Dockerfile` and
 
 `.github/workflows/docker-build-push.yaml` builds `prod.dockerfile` and pushes
 one multi-platform image for `linux/amd64` and `linux/arm64` to
-`dinethchathurya/daham-danuma-ai`. It runs on pushes to `main`, tags matching
-`v*`, and manual runs from GitHub's Actions tab.
+`dinethchathurya/daham-danuma-ai`. On pushes to `main`, it runs only when app
+source, public assets, dependencies, build configuration, `prod.dockerfile`,
+`.dockerignore`, or this workflow changes. README, documentation, and development
+Docker/Compose changes alone skip both publishing and the Kubernetes manifest
+update. If you add another build input directory or configuration file, add it
+to the workflow's `paths` list.
+
+Tags matching `v*` and manual runs from GitHub's Actions tab still publish even
+when app files have not changed. Use a manual run after changing build-time
+Actions variables; changing variables alone does not trigger a build.
+
+BuildKit imports and exports GitHub Actions layer caches, including intermediate
+stages (`mode=max`). The dependency stage reuses `npm ci` when `package.json` and
+`package-lock.json` are unchanged; app changes still rerun `npm run build`.
+Documentation and repository metadata are excluded from the Docker context so
+they do not invalidate the app build cache. The first run or an evicted cache
+requires a fresh build. Cache reuse speeds up builds; it does not skip publishing
+on an event that is configured to run.
 
 Before running it, add the repository Actions secret `DOCKERHUB_TOKEN`: a
 Docker Hub access token for `dinethchathurya` with write access to this image

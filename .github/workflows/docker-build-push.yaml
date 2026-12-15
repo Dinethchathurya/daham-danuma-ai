@@ -4,6 +4,24 @@ on:
   push:
     branches: [main]
     tags: ['v*']
+    # Branch pushes only publish when application/build inputs change.
+    # GitHub does not apply path filters to release tag pushes.
+    paths:
+      - 'app/**'
+      - 'components/**'
+      - 'lib/**'
+      - 'src/**'
+      - 'public/**'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'next.config.*'
+      - 'tsconfig.json'
+      - 'postcss.config.*'
+      - 'tailwind.config.*'
+      - '.npmrc'
+      - 'prod.dockerfile'
+      - '.dockerignore'
+      - '.github/workflows/docker-build-push.yaml'
   workflow_dispatch:
 
 permissions:
@@ -63,6 +81,7 @@ jobs:
             NEXT_PUBLIC_DAHAM_MODE=${{ vars.NEXT_PUBLIC_DAHAM_MODE || 'demo' }}
             DAHAM_API_ORIGIN=${{ vars.DAHAM_API_ORIGIN || 'https://api.daham.ai' }}
           cache-from: type=gha
+          # Include intermediate stages so npm ci is reused when dependencies match.
           cache-to: type=gha,mode=max
 
       - name: Write published image summary

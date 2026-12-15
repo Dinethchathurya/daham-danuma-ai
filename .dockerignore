@@ -11,3 +11,13 @@ coverage
 .ssh
 .codex
 .agents
+
+# Keep documentation and repository/development metadata out of COPY . .
+# so these edits cannot invalidate the production application build layer.
+README.md
+docs
+.github
+.gitignore
+.gitattributes
+Dockerfile
+compose.yaml
