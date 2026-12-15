@@ -54,3 +54,54 @@ dinethchathurya/daham-danuma-ai:build-main-a1b2c3d4e5f6-123456789-1
 The published tag, digest, and pull command appear in the workflow run summary.
 Use that tag to pull or deploy; Docker selects the matching CPU architecture.
 
+### Update Kubernetes manifests in another repository
+
+After a successful image push, the `update-k8s-manifests` job updates the named
+container to the exact image tag produced by that build, then commits and pushes
+the manifests to your Kubernetes repository. YAML editing runs directly inside
+the workflow; no separate update script is needed. The job runs for the same events as
+the build, including release tags and manual runs. Workflow runs share a
+concurrency group so their builds and manifest updates do not overlap.
+
+In **this application's repository**, open **Settings → Secrets and variables →
+Actions** and configure these secrets:
+
+| Secret | Value |
+| --- | --- |
+| `DOCKERHUB_TOKEN` | Existing Docker Hub token with image push access. |
+| `K8S_REPO_TOKEN` | New fine-grained GitHub personal access token with access to the Kubernetes repository and **Contents: Read and write** permission. |
+
+Create the GitHub token under **GitHub Settings → Developer settings → Personal
+access tokens → Fine-grained tokens**. Select the target repository's owner as
+the resource owner and select only the Kubernetes repository. The token owner
+must have write access; obtain organization approval if required. The default
+`GITHUB_TOKEN` is scoped to this repository and cannot push to the other one.
+
+Add these **Actions variables** in this application's repository (not secrets):
+
+| Variable | Example | Purpose |
+| --- | --- | --- |
+| `K8S_REPOSITORY` | `Dinethchathurya/daham-danuma-ai-k8s` | Optional override; defaults to this Kubernetes repository. |
+| `K8S_BRANCH` | `main` | Existing target branch; defaults to `main`. |
+| `K8S_MANIFEST_PATHS` | `k8s/deployment.yaml` | Optional override; defaults to this file. For multiple files, use exact paths relative to the target repository, one per line. No globs or directories. |
+| `K8S_CONTAINER_NAME` | `daham-danuma-ai` | Container `name` in the selected workloads, not the Deployment name. |
+
+The editor handles plain Kubernetes YAML, including multiple documents, `List`,
+Pod, Deployment, StatefulSet, DaemonSet, ReplicaSet, ReplicationController, Job,
+and CronJob resources. It updates matching containers and init containers in
+each configured file while retaining YAML comments and quotes; formatting may
+be normalized. Other container images remain unchanged. Every selected file
+must contain the named container; a missing file or container fails the job
+before committing. Helm templates and Kustomize image overrides require a
+different update mechanism.
+
+The target branch must allow direct pushes by the token owner. If its rules
+require pull requests, use an allowed deployment branch or change this job to
+open a pull request. Concurrent conflicting manifest edits fail instead of being
+force-pushed. Missing configuration fails the manifest job; the already-pushed
+Docker image remains available.
+
+This job changes Git only. Argo CD, Flux, or your existing deployment automation
+must watch the target branch to apply the change to the cluster. No kubeconfig
+or Kubernetes credentials are required by this workflow.
+

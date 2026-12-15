@@ -12,10 +12,17 @@ permissions:
 env:
   IMAGE_NAME: dinethchathurya/daham-danuma-ai
 
+# Keep build + manifest updates together when several pushes arrive at once.
+concurrency:
+  group: docker-publish-and-update-k8s
+  cancel-in-progress: false
+
 jobs:
   build-and-push:
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    outputs:
+      image: ${{ steps.image.outputs.tag }}
     steps:
       - name: Check out source
         uses: actions/checkout@v4
@@ -69,4 +76,142 @@ jobs:
             printf '\nPlatforms: linux/amd64, linux/arm64\n'
             printf '\nDigest: %s\n' "$IMAGE_DIGEST"
             printf '\nPull: docker pull %s\n' "$IMAGE_TAG"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  update-k8s-manifests:
+    needs: build-and-push
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      K8S_REPOSITORY: ${{ vars.K8S_REPOSITORY || 'Dinethchathurya/daham-danuma-ai-k8s' }}
+      K8S_BRANCH: ${{ vars.K8S_BRANCH || 'main' }}
+      K8S_MANIFEST_PATHS: ${{ vars.K8S_MANIFEST_PATHS || 'k8s/deployment.yaml' }}
+      K8S_CONTAINER_NAME: ${{ vars.K8S_CONTAINER_NAME }}
+      IMAGE: ${{ needs.build-and-push.outputs.image }}
+    steps:
+      - name: Validate manifest update configuration
+        env:
+          K8S_REPO_TOKEN: ${{ secrets.K8S_REPO_TOKEN }}
+        shell: bash
+        run: |
+          for name in K8S_REPOSITORY K8S_MANIFEST_PATHS K8S_CONTAINER_NAME K8S_REPO_TOKEN; do
+            if [[ -z "${!name}" ]]; then
+              echo "::error::Missing Actions variable or secret: $name"
+              exit 1
+            fi
+          done
+
+      - name: Check out Kubernetes repository
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.K8S_REPOSITORY }}
+          ref: ${{ env.K8S_BRANCH }}
+          token: ${{ secrets.K8S_REPO_TOKEN }}
+          path: manifests
+          persist-credentials: true
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install YAML editor
+        run: python -m pip install 'ruamel.yaml==0.18.6'
+
+      - name: Update container image
+        working-directory: manifests
+        shell: python
+        run: |
+          """Update named containers in plain Kubernetes YAML, preserving comments/quotes."""
+
+          import io
+          import os
+          from pathlib import Path
+
+          from ruamel.yaml import YAML
+
+
+          def pod_specs(resource):
+              if not isinstance(resource, dict):
+                  return
+              kind = resource.get("kind")
+              spec = resource.get("spec", {})
+              if kind == "List":
+                  for item in resource.get("items", []):
+                      yield from pod_specs(item)
+              elif kind == "Pod":
+                  yield spec
+              elif kind == "CronJob":
+                  yield spec.get("jobTemplate", {}).get("spec", {}).get("template", {}).get("spec", {})
+              elif kind in {"Deployment", "StatefulSet", "DaemonSet", "ReplicaSet", "ReplicationController", "Job"}:
+                  yield spec.get("template", {}).get("spec", {})
+
+
+          def main():
+              root = Path.cwd().resolve()
+              container_name = os.environ["K8S_CONTAINER_NAME"]
+              image = os.environ["IMAGE"]
+              paths = [line.strip() for line in os.environ["K8S_MANIFEST_PATHS"].splitlines() if line.strip()]
+              if not paths or not container_name or not image:
+                  raise ValueError("Manifest paths, container name, and image must be non-empty")
+
+              updates = {}
+              for name in paths:
+                  path = (root / name).resolve()
+                  if not path.is_relative_to(root) or ".git" in path.relative_to(root).parts:
+                      raise ValueError(f"Manifest must be inside the repository: {name}")
+                  yaml = YAML()
+                  yaml.preserve_quotes = True
+                  original = path.read_text()
+                  documents = list(yaml.load_all(original))
+                  matches = 0
+                  changed = False
+                  for document in documents:
+                      for spec in pod_specs(document):
+                          for field in ("containers", "initContainers"):
+                              for container in spec.get(field, []):
+                                  if container.get("name") == container_name:
+                                      matches += 1
+                                      if container.get("image") != image:
+                                          container["image"] = image
+                                          changed = True
+                  if not matches:
+                      raise ValueError(f"Container {container_name!r} not found in {name}")
+                  if changed:
+                      output = io.StringIO()
+                      yaml.dump_all(documents, output)
+                      updates[path] = output.getvalue()
+                  print(f"{name}: matched {matches} container(s)")
+
+              # Validate every file before writing any changes.
+              for path, content in updates.items():
+                  path.write_text(content)
+
+
+          if __name__ == "__main__":
+              main()
+
+      - name: Commit and push manifest changes
+        working-directory: manifests
+        shell: bash
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          while IFS= read -r manifest; do
+            [[ -z "$manifest" ]] || git add -- "$manifest"
+          done <<< "$K8S_MANIFEST_PATHS"
+          if git diff --cached --quiet; then
+            echo 'Manifests already reference the published image.' >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          git commit -m "chore: deploy $IMAGE" -m "Source: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          # Incorporate unrelated changes made in the manifest repository meanwhile.
+          # Conflicting edits fail the job instead of overwriting another deployment.
+          git pull --rebase origin "$K8S_BRANCH"
+          git push origin "HEAD:refs/heads/$K8S_BRANCH"
+          {
+            echo '### Updated Kubernetes manifests'
+            printf '\nRepository: %s (branch: %s)\n' "$K8S_REPOSITORY" "$K8S_BRANCH"
+            printf '\nImage: %s\n' "$IMAGE"
+            printf '\nCommit: %s\n' "$(git rev-parse HEAD)"
           } >> "$GITHUB_STEP_SUMMARY"
