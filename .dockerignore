@@ -4,3 +4,10 @@ node_modules
 .env*
 *.tsbuildinfo
 next-env.d.ts
+.DS_Store
+npm-debug.log*
+coverage
+.aws
+.ssh
+.codex
+.agents
