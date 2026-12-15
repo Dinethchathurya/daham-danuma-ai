@@ -251,7 +251,7 @@ export function StudyRoom() {
                     <Lotus decorative />
                     <div className="welcome-copy">
                       <span className="welcome-kicker"><Sparkles size={15} aria-hidden="true" /> YOUR DHAMMA STUDY COMPANION</span>
-                      <h1>Learn a little<br />Dhamma today.</h1>
+                      <h1>Learn a little<br />Dhamma not today, yesterday</h1>
                       <p>Ask a question about your lessons, one topic at a time.</p>
                     </div>
                   </section>
